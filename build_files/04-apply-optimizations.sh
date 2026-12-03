@@ -24,7 +24,7 @@ mkdir -p /etc/flatpak/remotes.d
 curl -fsSL https://dl.flathub.org/repo/flathub.flatpakrepo -o /etc/flatpak/remotes.d/flathub.flatpakrepo
 
 echo "=== [Stage 2 / Step 4] Enabling Surface Pro 7 systemd services & timers ==="
-systemctl enable iptsd.service
+# Note: iptsd v3 is activated automatically per-device by udev (50-iptsd.rules -> iptsd@.service)
 systemctl enable thermald.service
 systemctl enable tuned.service
 systemctl enable tuned-ppd.service

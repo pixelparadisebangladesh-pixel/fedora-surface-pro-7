@@ -34,7 +34,9 @@ cmd_status() {
     fi
     echo ""
     echo "--- Services ---"
-    for svc in iptsd.service thermald.service tuned.service tuned-ppd.service iio-sensor-proxy.service; do
+    ipts_state="$(systemctl list-units --type=service --state=active --no-legend 'iptsd@*.service' 2>/dev/null | head -n 1 | awk '{print $3}')"
+    printf "  %-28s %s\n" "iptsd (udev-triggered)" "${ipts_state:-waiting-for-touch-hid}"
+    for svc in thermald.service tuned.service tuned-ppd.service iio-sensor-proxy.service; do
         printf "  %-28s %s\n" "${svc}" "$(systemctl is-active "${svc}" 2>/dev/null || true)"
     done
     printf "  %-28s %s\n" "sp7-audio-fix (user)" "$(systemctl --user is-active sp7-audio-fix.service 2>/dev/null || true)"

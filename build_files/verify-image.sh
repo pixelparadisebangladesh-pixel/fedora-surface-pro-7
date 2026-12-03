@@ -78,6 +78,11 @@ for f in \
     /usr/lib/systemd/zram-generator.conf.d/50-sp7-zram.conf \
     /usr/lib/udev/rules.d/81-sp7-power.rules \
     /usr/lib/udev/rules.d/60-sp7-ioscheduler.rules \
+    /usr/lib/environment.d/60-sp7-touch-wayland.conf \
+    /usr/share/gnome-shell/extensions/gjsosk@vishram1123.com/metadata.json \
+    /usr/share/gnome-shell/extensions/clipboard-indicator@tudmotu.com/metadata.json \
+    /usr/lib64/firefox/browser/defaults/preferences/sp7-touch.js \
+    /etc/skel/.config/chromium-flags.conf \
     /usr/bin/sp7-ctl; do
     if [[ -e "${f}" ]]; then
         pass "File present: ${f}"
@@ -86,8 +91,14 @@ for f in \
     fi
 done
 
+if [[ -e /usr/lib/systemd/system/iptsd@.service || -e /etc/systemd/system/iptsd@.service ]]; then
+    pass "iptsd@.service template unit present"
+else
+    fail "Missing iptsd@.service"
+fi
+
 # 6. Key packages installed
-for pkg in iptsd surface-control thermald tuned tuned-ppd intel-media-driver libcamera libcamera-ipa libcamera-tools pipewire-plugin-libcamera snapshot gnome-shell; do
+for pkg in iptsd surface-control thermald tuned tuned-ppd intel-media-driver wl-clipboard gnome-extensions-app libcamera libcamera-ipa libcamera-tools pipewire-plugin-libcamera snapshot gnome-shell; do
     if rpm -q "${pkg}" >/dev/null 2>&1; then
         pass "Package installed: $(rpm -q "${pkg}")"
     else
@@ -95,8 +106,8 @@ for pkg in iptsd surface-control thermald tuned tuned-ppd intel-media-driver lib
     fi
 done
 
-# 7. Enabled systemd services
-for svc in iptsd.service thermald.service tuned.service tuned-ppd.service iio-sensor-proxy.service fstrim.timer; do
+# 7. Enabled systemd services (iptsd@.service is udev-triggered dynamically)
+for svc in thermald.service tuned.service tuned-ppd.service iio-sensor-proxy.service fstrim.timer; do
     if systemctl is-enabled "${svc}" >/dev/null 2>&1; then
         pass "Service enabled: ${svc}"
     else

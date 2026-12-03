@@ -8,6 +8,12 @@ check-alive-timeout=10000
 show-battery-percentage=true
 enable-hot-corners=true
 clock-show-weekday=true
+toolkit-accessibility=true
+overlay-scrolling=true
+gtk-enable-primary-paste=true
+
+[org/gnome/desktop/a11y/applications]
+screen-keyboard-enabled=true
 
 [org/gnome/desktop/peripherals/touchpad]
 tap-to-click=true
@@ -25,3 +31,30 @@ sleep-inactive-battery-timeout=900
 sleep-inactive-ac-type='nothing'
 ambient-enabled=true
 idle-dim=true
+
+[org/gnome/shell]
+enabled-extensions=['gjsosk@vishram1123.com', 'clipboard-indicator@tudmotu.com']
+
+[org/gnome/shell/extensions/gjsosk]
+layout-landscape=0
+layout-portrait=0
+landscape-width-percent=85
+landscape-height-percent=34
+portrait-width-percent=100
+portrait-height-percent=32
+disable-edge-swipe=false
+enable-tap-gesture=1
+indicator-enabled=true
+enable-key-repeat=true
+key-repeat-rate=80
+round-key-corners=true
+show-suggestions=true
+play-sound=false
+
+[org/gnome/shell/extensions/clipboard-indicator]
+history-size=30
+paste-button=true
+paste-on-select=true
+show-preview-button=true
+show-search-bar=true
+

@@ -43,11 +43,42 @@ dnf -y install --setopt=install_weak_deps=False \
     nvme-cli \
     btrfs-progs \
     fastfetch \
+    wl-clipboard \
+    gnome-extensions-app \
+    unzip \
     libcamera \
     libcamera-ipa \
     libcamera-tools \
     libcamera-gstreamer \
     pipewire-plugin-libcamera
+
+echo "=== [Stage 2 / Step 3] Installing GNOME 51 tablet extensions (GJS OSK + Clipboard Indicator) ==="
+EXT_DIR="/usr/share/gnome-shell/extensions"
+mkdir -p "${EXT_DIR}" /tmp/sp7-ext
+
+# 1. GJS OSK (supports GNOME 45-51; full Ctrl/Alt/Arrows/Tab layout, tap trigger, edge swipe, topbar icon)
+curl -fsSL "https://github.com/Vishram1123/gjs-osk/releases/latest/download/gjsosk@vishram1123_main.zip" \
+    -o /tmp/sp7-ext/gjsosk.zip
+mkdir -p "${EXT_DIR}/gjsosk@vishram1123.com"
+unzip -q -o /tmp/sp7-ext/gjsosk.zip -d "${EXT_DIR}/gjsosk@vishram1123.com"
+if [[ -d "${EXT_DIR}/gjsosk@vishram1123.com/schemas" ]]; then
+    glib-compile-schemas "${EXT_DIR}/gjsosk@vishram1123.com/schemas"
+    cp -f "${EXT_DIR}/gjsosk@vishram1123.com/schemas/"*.gschema.xml /usr/share/glib-2.0/schemas/
+fi
+
+# 2. Clipboard Indicator (supports GNOME 47-51; persistent touch clipboard history + 1-tap paste)
+curl -fsSL "https://api.github.com/repos/Tudmotu/gnome-shell-extension-clipboard-indicator/tarball/v44" \
+    -o /tmp/sp7-ext/clipboard-indicator.tar.gz
+mkdir -p /tmp/sp7-ext/clipboard-src "${EXT_DIR}/clipboard-indicator@tudmotu.com"
+tar -xzf /tmp/sp7-ext/clipboard-indicator.tar.gz -C /tmp/sp7-ext/clipboard-src --strip-components=1
+cp -a /tmp/sp7-ext/clipboard-src/. "${EXT_DIR}/clipboard-indicator@tudmotu.com/"
+if [[ -d "${EXT_DIR}/clipboard-indicator@tudmotu.com/schemas" ]]; then
+    glib-compile-schemas "${EXT_DIR}/clipboard-indicator@tudmotu.com/schemas"
+    cp -f "${EXT_DIR}/clipboard-indicator@tudmotu.com/schemas/"*.gschema.xml /usr/share/glib-2.0/schemas/
+fi
+
+glib-compile-schemas /usr/share/glib-2.0/schemas/
+rm -rf /tmp/sp7-ext
 
 echo "=== [Stage 2 / Step 3] Applying SP7 libcamera GPU SoftISP fixes (mode: ${LIBCAM_MODE}) ==="
 if [[ "${LIBCAM_MODE}" == "rpm" ]] && compgen -G "/tmp/sp7-artifacts/rpms/libcamera-*.rpm" >/dev/null; then
