@@ -1,0 +1,14 @@
+# Interactive Fedora 45 Surface Pro 7 Anaconda ISO configuration for bootc-image-builder
+# Produces an offline-capable graphical installer ISO with Btrfs root.
+# Users interactively choose disk/partitions (supports dual-boot), Wi-Fi, timezone, and account.
+
+[customizations.installer.modules]
+enable = [
+    "org.fedoraproject.Anaconda.Modules.Localization",
+    "org.fedoraproject.Anaconda.Modules.Timezone",
+    "org.fedoraproject.Anaconda.Modules.Network",
+    "org.fedoraproject.Anaconda.Modules.Users",
+]
+
+[customizations.installer.kickstart]
+contents = ""

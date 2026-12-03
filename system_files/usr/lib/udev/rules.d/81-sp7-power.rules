@@ -1,0 +1,6 @@
+# Surface Pro 7 power management udev rules
+# Enable audio codec power save
+ACTION=="add", SUBSYSTEM=="pci", ATTR{vendor}=="0x8086", ATTR{class}=="0x040300", ATTR{power/control}="auto"
+
+# Keep Microsoft Surface Type Cover & Surface HID devices awake (avoid typing/trackpad wake lag)
+ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="045e", TEST=="power/control", ATTR{power/control}="on"

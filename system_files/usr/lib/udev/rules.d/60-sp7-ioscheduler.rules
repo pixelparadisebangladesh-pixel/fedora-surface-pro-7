@@ -1,0 +1,2 @@
+# Use 'none' I/O scheduler for NVMe SSDs on Surface Pro 7 (lowest latency & CPU overhead)
+ACTION=="add|change", KERNEL=="nvme[0-9]n[0-9]", ATTR{queue/scheduler}="none"

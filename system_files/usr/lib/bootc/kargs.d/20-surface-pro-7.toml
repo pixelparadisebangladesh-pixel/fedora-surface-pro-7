@@ -1,0 +1,12 @@
+# Declarative bootc kernel arguments for Microsoft Surface Pro 7 (Intel 10th Gen Ice Lake)
+kargs = [
+    "quiet",
+    "rhgb",
+    "mem_sleep_default=s2idle",
+    "intel_pstate=active",
+    "intel_idle.max_cstate=9",
+    "i915.enable_psr=0",
+    "i915.enable_fbc=1",
+    "nvme_core.default_ps_max_latency_us=5500",
+]
+match-architectures = ["x86_64"]

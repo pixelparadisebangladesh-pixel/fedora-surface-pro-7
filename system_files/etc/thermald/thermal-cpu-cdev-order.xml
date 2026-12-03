@@ -1,0 +1,11 @@
+<!--
+Specifies the order of compensation to cool CPU on Microsoft Surface Pro 7
+before firmware BD_PROCHOT locks frequency to 200 MHz.
+-->
+<CoolingDeviceOrder>
+	<CoolingDevice>rapl_controller</CoolingDevice>
+	<CoolingDevice>intel_pstate</CoolingDevice>
+	<CoolingDevice>intel_powerclamp</CoolingDevice>
+	<CoolingDevice>cpufreq</CoolingDevice>
+	<CoolingDevice>Processor</CoolingDevice>
+</CoolingDeviceOrder>

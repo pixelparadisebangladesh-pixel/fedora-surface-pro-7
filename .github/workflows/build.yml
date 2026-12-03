@@ -1,0 +1,280 @@
+name: Build Fedora 45 Surface Pro 7 OS & ISO
+
+on:
+  push:
+    branches: [ main ]
+  schedule:
+    # Weekly automatic rebuild (Sundays 04:00 UTC) for latest kernel-surface & Fedora updates
+    - cron: '0 4 * * 0'
+  workflow_dispatch:
+    inputs:
+      fedora_version:
+        description: 'Fedora release version'
+        required: false
+        default: '45'
+        type: string
+      build_iso:
+        description: 'Build bootable Anaconda installer ISO and publish GitHub Release'
+        required: false
+        default: true
+        type: boolean
+      include_firmware:
+        description: 'Embed SHA-256 verified Intel IPU4P camera firmware (ipu4p_fw.bin)'
+        required: false
+        default: true
+        type: boolean
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  build-image:
+    name: Build & Verify Fedora SP7 Bootc Image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image_ref: ${{ steps.meta.outputs.image_ref }}
+      image_tag: ${{ steps.meta.outputs.image_tag }}
+      fedora_version: ${{ steps.meta.outputs.fedora_version }}
+      kver: ${{ steps.verify.outputs.kver }}
+      libcamera_mode: ${{ steps.verify.outputs.libcamera_mode }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Free disk space on runner
+        run: |
+          df -h
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+          sudo docker system prune -af || true
+          df -h
+
+      - name: Compute image metadata
+        id: meta
+        run: |
+          FEDORA_VER="${{ inputs.fedora_version || '45' }}"
+          REPO_LOWER="$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')"
+          DATE_TAG="$(date -u +%Y%m%d)"
+          echo "fedora_version=${FEDORA_VER}" >> "$GITHUB_OUTPUT"
+          echo "repo_lower=${REPO_LOWER}" >> "$GITHUB_OUTPUT"
+          echo "image_ref=ghcr.io/${REPO_LOWER}:${FEDORA_VER}" >> "$GITHUB_OUTPUT"
+          echo "image_tag=f${FEDORA_VER}-${DATE_TAG}-${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+
+      - name: Ensure Podman is available
+        run: |
+          if ! command -v podman >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq podman
+          fi
+          podman --version
+
+      - name: Build Fedora Surface Pro 7 bootc OCI image
+        run: |
+          FEDORA_VER="${{ steps.meta.outputs.fedora_version }}"
+          REPO_LOWER="${{ steps.meta.outputs.repo_lower }}"
+          INCLUDE_FW="${{ inputs.include_firmware || 'true' }}"
+
+          sudo podman build \
+            --format oci \
+            --build-arg "FEDORA_VERSION=${FEDORA_VER}" \
+            --build-arg "INCLUDE_IPU4P_FIRMWARE=${INCLUDE_FW}" \
+            -t "ghcr.io/${REPO_LOWER}:${FEDORA_VER}" \
+            -t "ghcr.io/${REPO_LOWER}:latest" \
+            -t "ghcr.io/${REPO_LOWER}:${{ steps.meta.outputs.image_tag }}" \
+            -f Containerfile .
+
+      - name: Run automated verification inside built image
+        id: verify
+        run: |
+          IMAGE_REF="${{ steps.meta.outputs.image_ref }}"
+          sudo podman run --rm \
+            -v "${PWD}/build_files/verify-image.sh:/tmp/verify-image.sh:ro" \
+            "${IMAGE_REF}" \
+            bash /tmp/verify-image.sh
+
+          KVER="$(sudo podman run --rm "${IMAGE_REF}" bash -c 'basename "$(ls -d /usr/lib/modules/* | head -n 1)"')"
+          LIBCAM_MODE="$(sudo podman run --rm "${IMAGE_REF}" cat /etc/sp7-libcamera-mode)"
+          echo "kver=${KVER}" >> "$GITHUB_OUTPUT"
+          echo "libcamera_mode=${LIBCAM_MODE}" >> "$GITHUB_OUTPUT"
+          echo "Verified kernel: ${KVER} | libcamera fix mode: ${LIBCAM_MODE}"
+
+      - name: Login to GitHub Container Registry (GHCR)
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Push Fedora Surface Pro 7 OCI image to GHCR
+        run: |
+          FEDORA_VER="${{ steps.meta.outputs.fedora_version }}"
+          REPO_LOWER="${{ steps.meta.outputs.repo_lower }}"
+          sudo podman push "ghcr.io/${REPO_LOWER}:${FEDORA_VER}"
+          sudo podman push "ghcr.io/${REPO_LOWER}:latest"
+          sudo podman push "ghcr.io/${REPO_LOWER}:${{ steps.meta.outputs.image_tag }}"
+
+  build-iso:
+    name: Build Bootable Installer ISO & Publish Release
+    needs: build-image
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_iso != false }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Free maximum disk space for ISO build
+        run: |
+          df -h
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost /opt/hostedtoolcache
+          sudo docker system prune -af || true
+          df -h
+
+      - name: Ensure Podman is installed
+        run: |
+          if ! command -v podman >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq podman
+          fi
+
+      - name: Pull custom Fedora Surface Pro 7 bootc image
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | sudo podman login ghcr.io -u "${{ github.actor }}" --password-stdin
+          sudo podman pull "${{ needs.build-image.outputs.image_ref }}"
+          sudo podman images
+
+      - name: Build interactive bootable Anaconda ISO (bootc-image-builder)
+        run: |
+          mkdir -p "${PWD}/output"
+          sudo podman run \
+            --rm \
+            --privileged \
+            --pull=newer \
+            --security-opt label=type:unconfined_t \
+            -v "${PWD}/bib/config.toml:/config.toml:ro" \
+            -v "${PWD}/output:/output" \
+            -v /var/lib/containers/storage:/var/lib/containers/storage \
+            quay.io/centos-bootc/bootc-image-builder:latest \
+            --type anaconda-iso \
+            --rootfs btrfs \
+            --local \
+            "${{ needs.build-image.outputs.image_ref }}"
+
+          sudo chown -R "$(id -u):$(id -g)" "${PWD}/output"
+          ls -lh "${PWD}/output/bootiso/"
+
+      - name: Prepare Release assets & SHA-256 checksums
+        id: prep
+        run: |
+          FEDORA_VER="${{ needs.build-image.outputs.fedora_version }}"
+          ISO_SRC="${PWD}/output/bootiso/install.iso"
+          ISO_NAME="fedora-${FEDORA_VER}-surface-pro-7-x86_64.iso"
+          REL_DIR="${PWD}/release-assets"
+          mkdir -p "${REL_DIR}"
+
+          if [[ ! -s "${ISO_SRC}" ]]; then
+            echo "ERROR: install.iso was not generated!" >&2
+            exit 1
+          fi
+
+          ISO_BYTES="$(stat -c%s "${ISO_SRC}")"
+          ISO_HUMAN="$(du -h "${ISO_SRC}" | awk '{print $1}')"
+          echo "Generated ISO: ${ISO_HUMAN} (${ISO_BYTES} bytes)"
+          echo "iso_size=${ISO_HUMAN}" >> "$GITHUB_OUTPUT"
+
+          mv "${ISO_SRC}" "${REL_DIR}/${ISO_NAME}"
+          cd "${REL_DIR}"
+          sha256sum "${ISO_NAME}" > SHA256SUMS.txt
+
+          # GitHub Releases caps individual asset uploads at 2 GiB (2,147,483,648 bytes).
+          # If ISO exceeds 1.95 GiB, split cleanly into 1800 MiB parts with 1-click reassembly scripts.
+          LIMIT_BYTES=2093796556
+          if [[ "${ISO_BYTES}" -gt "${LIMIT_BYTES}" ]]; then
+            echo "ISO exceeds 1.95 GiB; splitting into 1800 MiB parts for GitHub Release..."
+            split -b 1800M -d -a 2 "${ISO_NAME}" "${ISO_NAME}.part."
+            rm -f "${ISO_NAME}"
+            sha256sum "${ISO_NAME}".part.* >> SHA256SUMS.txt
+
+            cat <<EOF > reassemble-iso.bat
+          @echo off
+          echo Reassembling ${ISO_NAME} from parts...
+          copy /b "${ISO_NAME}.part.*" "${ISO_NAME}"
+          if %ERRORLEVEL% EQU 0 (
+          echo.
+          echo Done! Verifying SHA-256 checksum...
+          certutil -hashfile "${ISO_NAME}" SHA256
+          echo Compare against SHA256SUMS.txt above, then flash ${ISO_NAME} to USB with Rufus or Fedora Media Writer.
+          ) else (
+          echo ERROR: Make sure all ${ISO_NAME}.part.* files are in this same folder!
+          )
+          pause
+          EOF
+            sed -i 's/$/\r/' reassemble-iso.bat
+
+            cat <<EOF > reassemble-iso.sh
+          #!/usr/bin/env bash
+          set -euo pipefail
+          echo "Reassembling ${ISO_NAME} from parts..."
+          cat ${ISO_NAME}.part.* > "${ISO_NAME}"
+          echo "Verifying SHA-256 checksum..."
+          grep " ${ISO_NAME}\$" SHA256SUMS.txt | sha256sum -c -
+          echo "Ready! Flash ${ISO_NAME} to USB."
+          EOF
+            chmod +x reassemble-iso.sh
+            echo "split=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "split=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          ls -lh "${REL_DIR}"
+
+      - name: Publish GitHub Release with bootable ISO
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ needs.build-image.outputs.image_tag }}"
+          FEDORA_VER="${{ needs.build-image.outputs.fedora_version }}"
+          KVER="${{ needs.build-image.outputs.kver }}"
+          LIBCAM_MODE="${{ needs.build-image.outputs.libcamera_mode }}"
+          ISO_SIZE="${{ steps.prep.outputs.iso_size }}"
+          IMAGE_REF="${{ needs.build-image.outputs.image_ref }}"
+
+          cat <<EOF > release-notes.md
+          # Fedora ${FEDORA_VER} — Microsoft Surface Pro 7 Edition (\`${TAG}\`)
+
+          Custom Fedora ${FEDORA_VER} Atomic (GNOME / \`bootc\`) build engineered specifically for the **Microsoft Surface Pro 7 (Intel 10th Gen Ice Lake, Model 1866)**.
+
+          ## Build Summary
+          - **Base OS:** Fedora ${FEDORA_VER} Silverblue (\`bootc\` / OSTree Atomic)
+          - **Kernel:** \`${KVER}\` (latest \`linux-surface\` 7.3.x)
+          - **Touch & Stylus:** \`iptsd\` v3 + palm rejection & stylus priority + \`iio-sensor-proxy\` auto-rotation
+          - **Front & Rear Cameras (Intel IPU4P \`8086:8a19\`):** Pre-built & MOK-signed \`intel-ipu6\`, \`intel-ipu6-isys\`, \`ov5693\`, \`ov8865\`, \`dw9719\` + SHA-256 verified \`ipu4p_fw.bin\` + color tuning + \`libcamera\` GPU SoftISP fix (\`${LIBCAM_MODE}\`)
+          - **Audio Fix:** Realtek ALC274 \`+30 dB\` internal mic clipping fix (WirePlumber soft-mixer + ALSA reset)
+          - **Optimizations:** \`thermald\` anti-PROCHOT RAPL config, \`i915\` PSR-off/FBC-on, Intel AX201 Wi-Fi tuning, \`s2idle\` sleep, NVMe APST, USB Type Cover no-autosuspend, Intel Gen11 VA-API (\`intel-media-driver\`), RPM Fusion codecs, ZRAM \`zstd\`, TCP BBR, GNOME HiDPI fractional scaling, Flathub, and \`sp7-ctl\` CLI
+          - **ISO Size:** ${ISO_SIZE}
+          - **OCI Image (for \`bootc upgrade\` / \`bootc switch\`):** \`${IMAGE_REF}\`
+
+          ## How to Download & Flash
+          1. Download all release files below into the same folder.
+          2. **If split into \`.part.00\`, \`.part.01\`, ...**:
+             - **Windows:** Double-click \`reassemble-iso.bat\` to combine them into \`fedora-${FEDORA_VER}-surface-pro-7-x86_64.iso\`.
+             - **Linux / macOS:** Run \`bash reassemble-iso.sh\`.
+          3. Flash the \`.iso\` to a USB drive (8 GB+) using **Fedora Media Writer**, **Rufus** (DD image mode), or **Ventoy**.
+          4. Boot your Surface Pro 7 from USB: hold **Volume Down + Power** until the Surface logo appears.
+
+          ## Post-Install Quick Checklist
+          - **Secure Boot:** Either disable Secure Boot in Surface UEFI (**Volume Up + Power**), OR keep Secure Boot enabled and run \`sp7-ctl secureboot-enroll\` once on first boot, then reboot and approve the blue MOK screen.
+          - **Check everything:** Run \`sp7-ctl status\` and \`sp7-ctl camera-test\`.
+          - **Calibrate rear camera focus (optional):** Run \`sp7-ctl focus-calibrate\`.
+          - **Atomic updates:** Run \`sp7-ctl update\` (or \`sudo bootc upgrade\`) anytime.
+          EOF
+
+          gh release create "${TAG}" \
+            --title "Fedora ${FEDORA_VER} Surface Pro 7 Edition (${TAG})" \
+            --notes-file release-notes.md \
+            --latest \
+            release-assets/*

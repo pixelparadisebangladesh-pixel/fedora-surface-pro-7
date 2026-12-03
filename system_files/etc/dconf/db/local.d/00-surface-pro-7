@@ -1,0 +1,27 @@
+# GNOME defaults tuned for Microsoft Surface Pro 7 (2736x1824 3:2 HiDPI 2-in-1)
+
+[org/gnome/mutter]
+experimental-features=['scale-monitor-framebuffer', 'xwayland-native-scaling']
+check-alive-timeout=10000
+
+[org/gnome/desktop/interface]
+show-battery-percentage=true
+enable-hot-corners=true
+clock-show-weekday=true
+
+[org/gnome/desktop/peripherals/touchpad]
+tap-to-click=true
+natural-scroll=true
+two-finger-scrolling-enabled=true
+disable-while-typing=true
+
+[org/gnome/settings-daemon/peripherals/touchscreen]
+orientation-lock=false
+
+[org/gnome/settings-daemon/plugins/power]
+power-button-action='suspend'
+sleep-inactive-battery-type='suspend'
+sleep-inactive-battery-timeout=900
+sleep-inactive-ac-type='nothing'
+ambient-enabled=true
+idle-dim=true

@@ -1,0 +1,7 @@
+output/
+*.iso
+*.img
+*.raw
+*.qcow2
+*.part.*
+.DS_Store

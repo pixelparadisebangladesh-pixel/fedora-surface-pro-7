@@ -1,0 +1,210 @@
+#!/usr/bin/env bash
+# sp7-ctl — Management & Diagnostics CLI for Fedora 45 Surface Pro 7 Edition
+set -euo pipefail
+
+usage() {
+    cat <<'EOF'
+sp7-ctl — Fedora 45 Surface Pro 7 Edition Control Utility
+
+Usage:
+  sp7-ctl status                     Show hardware, kernel, touch, camera, thermal, audio & boot status
+  sp7-ctl camera-test                Verify Intel IPU4P modules, firmware, tuning files, and list cameras
+  sp7-ctl focus <0-1023>             Set rear OV8865 camera lens focus position (larger = closer)
+  sp7-ctl focus-calibrate [region]   Auto-calibrate rear camera fixed focus (region: full|top|mid|bot|centre)
+  sp7-ctl perf <mode>                Set Surface Aggregator performance mode:
+                                       low-power | balanced | better-performance | best-performance
+  sp7-ctl secureboot-enroll          Enroll MOK signing keys for kernel-surface & IPU4P camera modules
+  sp7-ctl update                     Atomically update Fedora Surface Pro 7 OS via bootc upgrade
+  sp7-ctl rollback                   Atomically roll back to the previous OS deployment via bootc rollback
+  sp7-ctl help                       Show this help
+EOF
+}
+
+cmd_status() {
+    echo "================================================================"
+    echo "  Fedora Surface Pro 7 Edition — System Status"
+    echo "================================================================"
+    echo "OS:         $(grep -E '^PRETTY_NAME=' /etc/os-release 2>/dev/null | cut -d= -f2- | tr -d '"')"
+    echo "Kernel:     $(uname -r)"
+    echo "Product:    $(cat /sys/class/dmi/id/product_name 2>/dev/null || echo unknown)"
+    echo "Sleep Mode: $(cat /sys/power/mem_sleep 2>/dev/null || echo unknown)"
+    echo "Power Prof: $(powerprofilesctl get 2>/dev/null || echo unknown)"
+    if command -v surface >/dev/null 2>&1; then
+        echo "SAM Perf:   $(surface performance get 2>/dev/null || echo unavailable)"
+    fi
+    echo ""
+    echo "--- Services ---"
+    for svc in iptsd.service thermald.service tuned.service tuned-ppd.service iio-sensor-proxy.service; do
+        printf "  %-28s %s\n" "${svc}" "$(systemctl is-active "${svc}" 2>/dev/null || true)"
+    done
+    printf "  %-28s %s\n" "sp7-audio-fix (user)" "$(systemctl --user is-active sp7-audio-fix.service 2>/dev/null || true)"
+    echo ""
+    echo "--- Intel IPU4P Cameras ---"
+    for mod in intel_ipu6 intel_ipu6_isys ov5693 ov8865 dw9719; do
+        if lsmod | grep -q "^${mod} "; then
+            printf "  %-18s LOADED\n" "${mod}"
+        else
+            printf "  %-18s not loaded\n" "${mod}"
+        fi
+    done
+    if [[ -f /usr/lib/firmware/intel/ipu/ipu4p_fw.bin ]] || [[ -f /etc/firmware/intel/ipu/ipu4p_fw.bin ]]; then
+        echo "  IPU4P Firmware:    PRESENT"
+    else
+        echo "  IPU4P Firmware:    MISSING (run: sudo /usr/libexec/sp7-camera/fetch-firmware.sh /etc/firmware/intel/ipu/ipu4p_fw.bin)"
+    fi
+    echo "  libcamera mode:    $(cat /etc/sp7-libcamera-mode 2>/dev/null || echo unknown)"
+    echo ""
+    echo "--- Realtek ALC274 Internal Mic ---"
+    if command -v amixer >/dev/null 2>&1; then
+        amixer -c PCH sget 'Internal Mic Boost' 2>/dev/null | grep -E 'Front|Mono|Limits' | sed 's/^/  /' || echo "  ALC274 control not found"
+    fi
+    echo ""
+    echo "--- Secure Boot ---"
+    if command -v mokutil >/dev/null 2>&1; then
+        echo "  $(mokutil --sb-state 2>/dev/null || echo unknown)"
+    fi
+    echo ""
+    echo "--- Thermal & Memory ---"
+    if [[ -r /sys/class/thermal/thermal_zone0/temp ]]; then
+        for z in /sys/class/thermal/thermal_zone*; do
+            t="$(cat "$z/type" 2>/dev/null || continue)"
+            if [[ "$t" == "x86_pkg_temp" ]]; then
+                raw="$(cat "$z/temp" 2>/dev/null || echo 0)"
+                echo "  CPU Package Temp:  $((raw / 1000))°C"
+            fi
+        done
+    fi
+    if command -v zramctl >/dev/null 2>&1; then
+        zramctl --noheadings 2>/dev/null | sed 's/^/  ZRAM: /' || true
+    fi
+}
+
+cmd_camera_test() {
+    echo "=== Checking Intel IPU4P PCI device (8086:8a19) ==="
+    if lspci -n 2>/dev/null | grep -qi "8086:8a19"; then
+        echo "  [OK] Intel IPU4P PCI device detected"
+    else
+        echo "  [WARN] Intel IPU4P PCI device (8086:8a19) not detected"
+    fi
+
+    echo "=== Checking kernel module resolution ==="
+    for mod in intel-ipu6 intel-ipu6-isys ov5693 ov8865 dw9719; do
+        echo "  ${mod}: $(modinfo -n "${mod}" 2>/dev/null || echo NOT FOUND)"
+    done
+
+    echo "=== Checking libcamera cameras (cam -l) ==="
+    if command -v cam >/dev/null 2>&1; then
+        if [[ -d "${HOME}/.local/lib/libcamera-sp7" ]]; then
+            LD_LIBRARY_PATH="${HOME}/.local/lib/libcamera-sp7" cam -l
+        else
+            cam -l
+        fi
+    else
+        echo "  cam tool not installed"
+    fi
+
+    echo "=== Recent IPU/sensor kernel messages ==="
+    dmesg 2>/dev/null | grep -iE 'ipu|ov5693|ov8865|dw9719' | tail -n 20 || echo "  (run with sudo to view dmesg)"
+}
+
+cmd_focus() {
+    local pos="${1:-}"
+    if [[ -z "${pos}" ]]; then
+        echo "Usage: sp7-ctl focus <0-1023>  (current default: 220; larger = closer)" >&2
+        exit 2
+    fi
+    exec sudo /usr/libexec/sp7-camera/set-focus.sh "${pos}"
+}
+
+cmd_focus_calibrate() {
+    local region="${1:-centre}"
+    local tmpdir="/tmp/sp7-focus-cal"
+    echo "Starting rear camera focus calibration (region=${region}). Keep the Surface steady..."
+    sudo REPEATS=3 /usr/libexec/sp7-camera/focus-calibrate.sh "${tmpdir}" "${region}" 150 200 220 250 300 350 400
+    rm -rf "${tmpdir}"
+}
+
+cmd_perf() {
+    local mode="${1:-}"
+    case "${mode}" in
+        low-power|power-saver)
+            command -v surface >/dev/null 2>&1 && sudo surface performance set 2 || true
+            command -v powerprofilesctl >/dev/null 2>&1 && powerprofilesctl set power-saver || true
+            ;;
+        balanced|normal)
+            command -v surface >/dev/null 2>&1 && sudo surface performance set 1 || true
+            command -v powerprofilesctl >/dev/null 2>&1 && powerprofilesctl set balanced || true
+            ;;
+        better-performance)
+            command -v surface >/dev/null 2>&1 && sudo surface performance set 3 || true
+            command -v powerprofilesctl >/dev/null 2>&1 && powerprofilesctl set performance || true
+            ;;
+        best-performance|performance)
+            command -v surface >/dev/null 2>&1 && sudo surface performance set 4 || true
+            command -v powerprofilesctl >/dev/null 2>&1 && powerprofilesctl set performance || true
+            ;;
+        *)
+            echo "Usage: sp7-ctl perf <low-power|balanced|better-performance|best-performance>" >&2
+            exit 2
+            ;;
+    esac
+    echo "Performance mode updated to: ${mode}"
+}
+
+cmd_secureboot_enroll() {
+    echo "=== Surface Pro 7 Secure Boot MOK Enrollment ==="
+    if ! command -v mokutil >/dev/null 2>&1; then
+        echo "ERROR: mokutil not installed." >&2
+        exit 1
+    fi
+    echo "Current state: $(mokutil --sb-state 2>/dev/null || echo unknown)"
+    local enrolled_any=0
+
+    # 1. linux-surface kernel MOK cert
+    for cert in /usr/share/surface-secureboot/*.cer /usr/share/surface-secureboot/*.der; do
+        if [[ -f "${cert}" ]]; then
+            echo ""
+            echo "Importing linux-surface kernel MOK: ${cert}"
+            echo "(Tip: standard linux-surface password is 'surface', or choose any one-time password)"
+            sudo mokutil --import "${cert}" && enrolled_any=1
+        fi
+    done
+
+    # 2. SP7 IPU4P camera modules MOK cert
+    if [[ -f /etc/sp7-mok/sp7-camera-mok.der ]]; then
+        echo ""
+        echo "Importing Surface Pro 7 IPU4P Camera MOK: /etc/sp7-mok/sp7-camera-mok.der"
+        echo "Choose a one-time password; enter it on the blue MOK Manager screen after reboot."
+        sudo mokutil --import /etc/sp7-mok/sp7-camera-mok.der && enrolled_any=1
+    fi
+
+    if [[ "${enrolled_any}" -eq 1 ]]; then
+        echo ""
+        echo "DONE! Reboot now, select 'Enroll MOK' -> 'Continue' -> 'Yes', and enter your password."
+    else
+        echo "No MOK certificates found to enroll."
+    fi
+}
+
+cmd_update() {
+    echo "Checking for latest Fedora Surface Pro 7 Edition image via bootc..."
+    exec sudo bootc upgrade
+}
+
+cmd_rollback() {
+    echo "Rolling back to previous Fedora Surface Pro 7 deployment..."
+    exec sudo bootc rollback
+}
+
+case "${1:-help}" in
+    status)             cmd_status ;;
+    camera-test)        cmd_camera_test ;;
+    focus)              cmd_focus "${2:-}" ;;
+    focus-calibrate)    cmd_focus_calibrate "${2:-centre}" ;;
+    perf)               cmd_perf "${2:-}" ;;
+    secureboot-enroll)  cmd_secureboot_enroll ;;
+    update)             cmd_update ;;
+    rollback)           cmd_rollback ;;
+    help|-h|--help)     usage ;;
+    *)                  usage >&2; exit 2 ;;
+esac

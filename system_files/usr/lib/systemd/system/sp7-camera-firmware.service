@@ -1,0 +1,13 @@
+[Unit]
+Description=Surface Pro 7 Intel IPU4P Camera Firmware Auto-Fetch Fallback
+ConditionPathExists=!/usr/lib/firmware/intel/ipu/ipu4p_fw.bin
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash -c 'mkdir -p /etc/firmware/intel/ipu && /usr/libexec/sp7-camera/fetch-firmware.sh /etc/firmware/intel/ipu/ipu4p_fw.bin'
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
